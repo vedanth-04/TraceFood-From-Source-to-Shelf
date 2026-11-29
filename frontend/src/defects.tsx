@@ -1,0 +1,31 @@
+import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { qty, query, request, timestamp, useApi, useRefresh, type Page } from './api';
+import { Empty, Pagination, Status, useFilters } from './components';
+import { AnomalyList } from './anomalies';
+type RiskNode={id:string;source:boolean;report_ids:string[];source_report_ids:string[];exposure_from:string};
+export type Impact={nodes:RiskNode[];edges:{id:string;report_ids:string[]}[];summary:{batches:number;locations:number;facilities:number;retailers:number;retail_transfers:{product_name:string;unit:string;quantity:string}[]}};
+type Defect={id:number;code:string;batch_id:number;batch_code:string;participant_id:number;participant_name:string;exposure_from:string;reported_at:string;defect_type:string;description:string;status:string;resolved_at:string|null;affected_batches:number};
+export function ImpactSummary({impact,label}:{impact:Impact;label:string}) {
+  return <section className="impact-summary" aria-label={label}><strong>{label}</strong><p>{impact.summary.batches} batches · {impact.summary.locations} locations · {impact.summary.facilities} facilities · {impact.summary.retailers} retailers</p>{impact.summary.retail_transfers.length>0&&<div><span>Downstream quantities transferred to retail:</span>{impact.summary.retail_transfers.map((r,i)=><span key={i}>{r.product_name}: {qty(r.quantity)} {r.unit}</span>)}</div>}<small>Potential exposure, without lot allocation. Quantities are recorded transfers, not current stock or sales. Products and units remain separate.</small></section>;
+}
+
+export function RiskNotice({participantId}:{participantId?:number}) {
+  const r=useApi<{open_reports:number;impact:Impact}>('/api/trace/risk');
+  const relevant=r.data?.impact.nodes.filter(n=>participantId===undefined||n.id.split(':')[1]===String(participantId))||[];const count=relevant.length;const reports=participantId===undefined?r.data?.open_reports:new Set(relevant.flatMap(n=>n.report_ids)).size;
+  if(r.error)return <p className="note" role="alert">Risk information unavailable. <button className="text-button" onClick={r.retry}>Retry risk check</button></p>;
+  return count>0?<div className="risk-notice"><strong>{reports} open defect reports</strong><span>{participantId?'This participant has potentially affected batch holdings.':`${r.data!.impact.summary.batches} batches potentially affected.`}</span><Link to={'/batches?risk=affected'+(participantId?'&participant_id='+participantId:'')}>Inspect affected batches</Link></div>:null;
+}
+
+export function DefectHistory({batchId,participantId}:{batchId?:number;participantId?:number}) {
+  const {params}=useFilters();const r=useApi<Page<Defect>>(query('/api/trace/reports',{batch_id:batchId,participant_id:participantId,page:params.get('report_page')||1}));
+  const [confirm,setConfirm]=useState<Defect|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const refresh=useRefresh();const dialog=useRef<HTMLDialogElement>(null);
+  const resolve=async()=>{if(!confirm)return;setBusy(true);setError('');try{await request('/api/trace/reports/'+confirm.id+'/resolve',{method:'POST'});dialog.current?.close();setConfirm(null);refresh();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
+  return <><Status resource={r}>{data=><>{data.items.length?<div className="defect-history">{data.items.map(d=><article key={d.id}><div className="section-heading"><strong>{d.code} · {d.defect_type}</strong><span className={d.status==='OPEN'?'risk-badge':'status-label'}>{d.status==='OPEN'?'Open report':'Resolved'}</span></div><p>{d.description}</p><div className="record-links"><Link to={`/batches/${d.batch_id}`}>{d.batch_code}</Link><Link to={`/participants/${d.participant_id}`}>{d.participant_name}</Link></div><p className="note">Exposure from {timestamp(d.exposure_from)} · Reported {timestamp(d.reported_at)} · {d.affected_batches} potentially affected batches{d.resolved_at&&` · Resolved ${timestamp(d.resolved_at)}`}</p>{d.status==='OPEN'&&<button onClick={()=>{setConfirm(d);dialog.current?.showModal();}}>Resolve {d.code}</button>}</article>)}</div>:<Empty>No defect reports in this recorded scope.</Empty>}<Pagination data={data} param="report_page"/></>}</Status><dialog ref={dialog} aria-label="Resolve defect report" onCancel={e=>{if(busy)e.preventDefault();}}><h2>Resolve {confirm?.code}?</h2><p>This closes this warning and retains its history. Other open reports continue to apply.</p>{error&&<p role="alert" className="form-error">{error}</p>}<div className="dialog-actions"><button disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button><button className="primary" disabled={busy} onClick={resolve}>{busy?'Resolving…':'Confirm resolution'}</button></div></dialog></>;
+}
+
+export function Notifications() {
+  const ref=useRef<HTMLDialogElement>(null);const [opened,setOpened]=useState(false);const [view,setView]=useState('defects');
+  const r=useApi<{open_reports:number;open_anomalies:number}>('/api/trace/risk');const total=(r.data?.open_reports||0)+(r.data?.open_anomalies||0);
+  return <><button className="notification-bell" aria-label={`Notifications${r.data?`: ${r.data.open_reports} open defect reports, ${r.data.open_anomalies} model observations`:''}`} title="Notifications" onClick={()=>{setOpened(true);setView(!r.data?.open_reports&&r.data?.open_anomalies?'models':'defects');ref.current?.showModal();}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17h14l-2-4V8a5 5 0 0 0-10 0v5Zm5 3h4" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>{total>0&&<span>{total}</span>}</button><dialog className="notification-dialog" ref={ref} aria-label="Notifications" onClose={()=>setOpened(false)}><div className="dialog-heading"><h2>Notifications</h2><button onClick={()=>ref.current?.close()}>Close</button></div><nav className="section-tabs" aria-label="Notification type"><button aria-current={view==='defects'?'page':undefined} onClick={()=>setView('defects')}>Defects ({r.data?.open_reports||0})</button><button aria-current={view==='models'?'page':undefined} onClick={()=>setView('models')}>Unusual observations ({r.data?.open_anomalies||0})</button></nav>{opened&&(view==='defects'?<DefectHistory/>:<AnomalyList/>)}</dialog></>;
+}

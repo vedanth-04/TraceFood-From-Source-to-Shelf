@@ -1,0 +1,33 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+node_modules/
+dist/
+test-results/
+playwright-report/
+artifacts/
+*.dump
+*.log
+
+# Local planning, milestone evidence and visual-reference material.
+/docs/
+/AGENTS.md
+/PROJECT_SPEC.md
+/reference_ui.png
+/scripts/m2_document_results.py
+/frontend/scripts/
+/backend/app/final_export.py
+
+# Local database/data exports, trained models and editor files.
+*.sql.dump
+*.backup
+*.xlsx
+*.zip
+*.joblib
+.vscode/
+.idea/
+.DS_Store
